@@ -1,0 +1,73 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: arya-mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - arya-net
+    healthcheck:
+      test: echo 'db.runCommand("ping").ok' | mongosh localhost:27017/test --quiet
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: arya-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - arya-net
+    # Note: You still need to exec into this container to pull the gemma3:27b model
+    # docker exec -it arya-ollama ollama pull gemma3:27b
+
+  bff:
+    build: 
+      context: ../bff
+    container_name: arya-bff
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_DATA_MONGODB_URI=mongodb://mongodb:27017/arya_learning
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - arya-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  agent:
+    build:
+      context: ../agent
+    container_name: arya-agent
+    command: ["status"]
+    environment:
+      - BFF_BASE_URL=http://bff:8080
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=gemma3:27b
+    depends_on:
+      bff:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    networks:
+      - arya-net
+
+volumes:
+  mongodb_data:
+  ollama_data:
+
+networks:
+  arya-net:
+    driver: bridge
